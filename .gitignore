@@ -1,0 +1,40 @@
+# Godot editor cache & local state (keep global_script_class_cache.cfg & imported)
+.godot/editor/
+.godot/app_userdata/
+.godot/exported/
+.godot/shader_cache/
+.godot/.gdignore
+*.translation
+
+# Build & packaging output
+build/
+dist/
+legacy_build/
+test_install/
+*.uid
+*.tmp
+*.log
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS specific files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Dev verification artifacts
+verify_*.png
+dev/check_symbols.py
+tools/reconstruct_godot.py
+
+# Telegram Serverless Bot
+wdadwaddwadwdaabot/node_modules/
+wdadwaddwadwdaabot/.tgcloud/
+
+
+# Windows engine binaries are staged by build.py
+/DroneFlames.exe
+/DroneFlames_Debug.exe
+/DroneFlames_console.exe

@@ -1,0 +1,16 @@
+=============================================================
+         DRONEFLAMES — PC PORT BY @droneflamesmod
+=============================================================
+
+This PC port was created and verified by @droneflamesmod.
+
+Features:
+- Native Windows x86_64 build with Direct3D 12 renderer
+- WebRTC Multiplayer support for Windows (libwebrtc_native)
+- All 99 Cosmetics & Developer items unlocked
+- Developer Mode (dev_mode) & Perf Probe enabled
+- Persistent In-Game Watermark & Window Title attribution
+
+Contact / Author: @droneflamesmod
+Date: 2026-10-31
+=============================================================

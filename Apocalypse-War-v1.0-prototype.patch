@@ -1,0 +1,285 @@
+--- a/game/unit.gd
++++ b/game/unit.gd
+@@ -7,6 +7,11 @@
+ 
+ var id: int = 0
+ var type: int = Type.TANK
++## Empty unit_key identifies an original DroneFlames unit.
++## Custom identity fields are additive and serialized by Save.dump()/Save.fill().
++var unit_key: String = ""
++var faction_id: String = ""
++var weapon_key: String = ""
+ var country_id: int = 0
+ var pos: Vector2 = Vector2.ZERO
+ var heading: float = 0.0
+--- a/game/army.gd
++++ b/game/army.gd
+@@ -88,6 +88,10 @@
+ 	"precious": "драгметаллов", "fuel": "топлива", "goods": "товаров"}
+ 
+ var gw: GameWorld
++## Apocalypse v1.0 is deliberately limited to the two registered prototype units.
++var apocalypse_registry: ApocalypseRegistry = ApocalypseRegistry.new()
++var apocalypse_registry_ready: bool = false
++
+ var units: Array[Unit] = []
+ var arrows: Array = []
+ var shells: Array = []
+@@ -129,6 +133,47 @@
+ 	gw = world
+ 	tac = ArmyTac.new(self)
+ 	fire = ArmyFire.new(self)
++	apocalypse_registry_ready = apocalypse_registry.load_all()
++
++## Resolve a unit's effective stats. Native units receive an exact deep copy of
++## their original SPEC entry; only units with a registered unit_key are overlaid.
++func unit_spec(unit: Unit) -> Dictionary:
++	return ApocalypseUnitSpec.get_spec(unit, apocalypse_registry if apocalypse_registry_ready else null, SPEC)
++
++func apocalypse_spawn_for_test(unit_key: String, country_id: int, spawn_pos: Vector2) -> Unit:
++	## Explicit prototype/test hook; not connected to production or player UI.
++	if not apocalypse_registry_ready or not apocalypse_registry.has_unit(unit_key):
++		push_error("Apocalypse prototype: unknown or unavailable unit '%s'" % unit_key)
++		return null
++	var definition: Dictionary = apocalypse_registry.get_unit(unit_key)
++	var type_name: String = String(definition.get("base_type", ""))
++	var base_type: int = ApocalypseUnitSpec.native_type_from_name(type_name)
++	if base_type < 0 or base_type >= SPEC.size():
++		push_error("Apocalypse prototype: invalid base_type '%s'" % type_name)
++		return null
++	var unit := Unit.new()
++	unit.id = _next_id
++	_next_id += 1
++	unit.type = base_type
++	unit.unit_key = unit_key
++	unit.faction_id = String(definition.get("faction_id", ""))
++	unit.weapon_key = String(definition.get("weapon_key", ""))
++	unit.country_id = country_id
++	unit.pos = spawn_pos
++	unit.state = Unit.State.IDLE
++	var spec: Dictionary = unit_spec(unit)
++	unit.max_hp = float(spec.get("hp", SPEC[base_type]["hp"]))
++	unit.hp = unit.max_hp
++	unit.heading = 0.0
++	unit.update_frame()
++	units.append(unit)
++	return unit
++
++func _apocalypse_acquire_range(unit: Unit) -> float:
++	if unit.unit_key == "robot_cyber_knight":
++		return 280.0
++	return float(unit_spec(unit).get("range", SPEC[unit.type]["range"]))
++
+ 
+ 
+ func count_units(country_id: int) -> int:
+@@ -512,17 +557,21 @@
+ 
+ 
+ func range_of(u: Unit) -> float:
+-	return float(SPEC[u.type]["range"]) * (TRENCH_RANGE if u.entrenched else 1.0)
++	return float(unit_spec(u).get("range", SPEC[u.type]["range"])) * (TRENCH_RANGE if u.entrenched else 1.0)
+ 
+ 
+ func _valid(u: Unit, t: Object) -> bool:
+ 	if t is Unit:
+ 		var tu: Unit = t
+ 		var td: float = tu.pos.distance_to(u.pos)
+-
+-		return tu.alive() and (_hostile(u.country_id, tu.country_id) or _guard_foe(u, tu)) and td <= range_of(u) * 1.15 and (td < 28.0 or not in_smoke(tu.pos))
++		var valid_range: float = _apocalypse_acquire_range(u) if not u.unit_key.is_empty() else range_of(u)
++		if u.unit_key == "robot_cyber_knight":
++			valid_range = _apocalypse_acquire_range(u)
++		return tu.alive() and (_hostile(u.country_id, tu.country_id) or _guard_foe(u, tu)) and td <= valid_range * 1.15 and (td < 28.0 or not in_smoke(tu.pos))
+ 	if t is Facility:
+-		return gw.mil.alive(t as Facility) and _hostile(u.country_id, (t as Facility).country_id) and _target_pos(t, u.pos).distance_to(u.pos) <= float(SPEC[u.type]["range"]) * 1.3
++		if u.unit_key == "robot_cyber_knight":
++			return false
++		return gw.mil.alive(t as Facility) and _hostile(u.country_id, (t as Facility).country_id) and _target_pos(t, u.pos).distance_to(u.pos) <= range_of(u) * 1.3
+ 	return false
+ 
+ 
+@@ -552,7 +601,7 @@
+ 	if me == null or (me.at_war.is_empty() and not grd):
+ 		u.target = null
+ 		return false
+-	var r: float = range_of(u)
++	var r: float = _apocalypse_acquire_range(u) if not u.unit_key.is_empty() else range_of(u)
+ 	var best: Object = null
+ 	var bd: float = r * r
+ 	var at: bool = u.type == Unit.Type.ATGM
+@@ -652,6 +701,9 @@
+ 		u.state = Unit.State.FIGHT
+ 	if not aimed or u.fire_cd > 0.0:
+ 		return
++	if not u.unit_key.is_empty():
++		_apocalypse_fight(u, t, tp, dt)
++		return
+ 	var sp: Dictionary = SPEC[u.type]
+ 	u.fire_cd = float(sp["cd"]) * (0.8 + float(Hash32.h2(u.id, int(gw.game_time * 3.0), 9) % 40) / 100.0) * (1.0 + u.supp)
+ 	if pinned(u):
+@@ -669,6 +721,49 @@
+ 		return
+ 	_shoot(u, tp, t, float(sp["dmg"]), int(sp["hit"]))
+ 
++
++func _apocalypse_fight(u: Unit, target: Object, target_pos: Vector2, dt: float) -> void:
++	var spec: Dictionary = unit_spec(u)
++	var distance: float = u.pos.distance_to(target_pos)
++	if u.unit_key == "robot_cyber_knight":
++		var melee_range: float = float(spec.get("range", 18.0))
++		if not target is Unit:
++			return
++		if distance > melee_range:
++			## Follow the existing navigation pathing rather than teleporting or
++			## changing the native movement implementation.
++			if u.path.is_empty() or u.pi >= u.path.size():
++				u.path = gw.econ.nav_path(u.pos, target_pos)
++				u.pi = 0
++			if not u.path.is_empty():
++				_advance(u, dt)
++			return
++		u.path.clear()
++		u.pi = 0
++		u.fire_cd = float(spec.get("cd", 1.2)) * (1.0 + u.supp)
++		if pinned(u):
++			u.fire_cd *= PIN_SLOW
++		_damage(target, float(spec.get("dmg", 32.0)), u.country_id, target_pos)
++		if gw._on_screen(u.pos, 48.0):
++			gw.fx.spawn("hit_small", target_pos.round(), 6)
++		return
++	if u.unit_key == "robot_laser_trooper":
++		if distance > float(spec.get("range", 150.0)):
++			return
++		u.fire_cd = float(spec.get("cd", 1.6)) * (1.0 + u.supp)
++		if pinned(u):
++			u.fire_cd *= PIN_SLOW
++		var muzzle: Vector2 = u.pos + (target_pos - u.pos).normalized() * 4.0
++		if gw._on_screen(u.pos, 180.0):
++			gw.mil.air.tracers.append([muzzle, target_pos, gw.game_time + 0.16])
++			gw.fx.spawn("muzzle_flash", muzzle.round(), 5)
++		Sfx.play("rifle_burst", u.pos)
++		if target is Unit:
++			(target as Unit).supp = minf(1.0, (target as Unit).supp + 0.12)
++		var hit_chance: int = int(spec.get("hit", 85))
++		if Hash32.h2(u.id, int(gw.game_time * 9.0), 2901) % 100 < hit_chance:
++			_damage(target, float(spec.get("dmg", 18.0)), u.country_id, target_pos if target is Unit else Vector2.INF)
++		return
+ 
+ func _shoot(u: Unit, tp: Vector2, t: Object, dmg: float, hit: int) -> void :
+ 	if gw.battle_watch != null:
+@@ -778,7 +873,7 @@
+ 	Sfx.play("expl_big" if u.type == Unit.Type.TANK else "expl_small", u.pos, -3.0 if u.type == Unit.Type.TANK else -8.0)
+ 	var c: Country = gw.country_by_id(by)
+ 	if c != null and by != u.country_id:
+-		c.destroyed += int(SPEC[u.type]["cost"]) + (100 if u.type == Unit.Type.TANK else 0)
++		c.destroyed += int(unit_spec(u).get("cost", SPEC[u.type]["cost"])) + (100 if u.type == Unit.Type.TANK else 0)
+ 	if u.vehicle():
+ 		if gw.vfx != null and gw.vfx.blast != null:
+ 			gw.vfx.blast.on_kill(u)
+@@ -833,7 +928,7 @@
+ 	u.cover = 1.0
+ 	var q: Vector2 = u.path[u.pi]
+ 	var to: Vector2 = q - u.pos
+-	var spd: float = float(SPEC[u.type]["speed"])
++	var spd: float = float(unit_spec(u).get("speed", SPEC[u.type]["speed"]))
+ 	if u.reinf == 2 and u.reinf_v > 0.0:
+ 		spd = minf(spd, u.reinf_v)
+ 	var c: Country = gw.country_by_id(u.country_id)
+@@ -2582,7 +2677,7 @@
+ 		gw.battle_watch.note(u.pos, 4.0 if u.vehicle() else 2.0, "", u.country_id)
+ 	var c: Country = gw.country_by_id(by)
+ 	if c != null and by != u.country_id:
+-		c.destroyed += int(SPEC[u.type]["cost"]) + (100 if u.type == Unit.Type.TANK else 0)
++		c.destroyed += int(unit_spec(u).get("cost", SPEC[u.type]["cost"])) + (100 if u.type == Unit.Type.TANK else 0)
+ 	gw.fx.spawn("splash", u.pos.round(), 6)
+ 	if u.vehicle():
+ 		gw.fx.debris_burst(u.pos.round(), 2, false)
+--- a/apocalypse/apocalypse_unit_spec.gd
++++ b/apocalypse/apocalypse_unit_spec.gd
+@@ -0,0 +1,85 @@
++class_name ApocalypseUnitSpec
++extends RefCounted
++
++## Compatibility adapter for native and expansion units.
++## Native units always resolve to their original Army.SPEC entry.
++## Custom units inherit the native base-type spec, then override supported fields.
++## This adapter does not spawn units, change Unit.Type, or alter combat behavior.
++
++const STAT_MAP: Dictionary = {
++    "hp": "hp",
++    "speed": "speed",
++    "range": "range",
++    "damage": "dmg",
++    "dmg": "dmg",
++    "cooldown": "cd",
++    "cd": "cd",
++    "cost": "cost",
++    "ti": "ti",
++    "food": "food",
++    "production_time": "time",
++    "time": "time",
++    "sprite": "sprite",
++    "hit": "hit",
++    "min": "min",
++    "blast": "blast",
++    "salvo": "salvo"
++}
++
++static func get_spec(unit: Unit, registry: ApocalypseRegistry, legacy_specs: Array) -> Dictionary:
++    if unit == null:
++        push_error("ApocalypseUnitSpec: unit is null")
++        return {}
++
++    var base_type: int = unit.type
++    if base_type < 0 or base_type >= legacy_specs.size():
++        push_error("ApocalypseUnitSpec: invalid native Unit.Type index %d" % base_type)
++        return {}
++
++    var native_spec: Dictionary = (legacy_specs[base_type] as Dictionary).duplicate(true)
++    if unit.unit_key.is_empty():
++        return native_spec
++
++    if registry == null or not registry.has_unit(unit.unit_key):
++        push_error("ApocalypseUnitSpec: unknown custom unit_key '%s'; using native base spec" % unit.unit_key)
++        return native_spec
++
++    var definition: Dictionary = registry.get_unit(unit.unit_key)
++    var declared_base: int = native_type_from_name(String(definition.get("base_type", "")))
++    if declared_base != unit.type:
++        push_error("ApocalypseUnitSpec: base_type mismatch for '%s'; using native base spec" % unit.unit_key)
++        return native_spec
++    var stats: Variant = definition.get("stats", {})
++    if not stats is Dictionary:
++        push_error("ApocalypseUnitSpec: invalid stats for '%s'; using native base spec" % unit.unit_key)
++        return native_spec
++
++    var resolved: Dictionary = native_spec.duplicate(true)
++    resolved["name"] = String(definition.get("name", resolved.get("name", "")))
++    resolved["sprite"] = String(definition.get("sprite", resolved.get("sprite", "")))
++    for raw_key: Variant in stats:
++        var source_key: String = String(raw_key)
++        if not STAT_MAP.has(source_key):
++            push_warning("ApocalypseUnitSpec: ignored unsupported stat '%s' on '%s'" % [source_key, unit.unit_key])
++            continue
++        var destination_key: String = String(STAT_MAP[source_key])
++        var value: Variant = stats[raw_key]
++        if destination_key in ["hp", "speed", "range", "dmg", "cd", "cost", "time", "hit"] and not (value is int or value is float):
++            push_error("ApocalypseUnitSpec: non-numeric stat '%s' on '%s'" % [source_key, unit.unit_key])
++            return native_spec
++        if destination_key in ["hp", "speed", "cd"] and float(value) <= 0.0:
++            push_error("ApocalypseUnitSpec: stat '%s' must be positive on '%s'" % [source_key, unit.unit_key])
++            return native_spec
++        if destination_key in ["range", "dmg", "cost", "time"] and float(value) < 0.0:
++            push_error("ApocalypseUnitSpec: stat '%s' cannot be negative on '%s'" % [source_key, unit.unit_key])
++            return native_spec
++        if destination_key == "hit" and (int(value) < 0 or int(value) > 100):
++            push_error("ApocalypseUnitSpec: hit must be between 0 and 100 on '%s'" % unit.unit_key)
++            return native_spec
++        resolved[destination_key] = value
++    return resolved
++
++static func native_type_from_name(type_name: String) -> int:
++    var names: Array = Unit.Type.keys()
++    var index: int = names.find(type_name.to_upper())
++    return index

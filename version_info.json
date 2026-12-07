@@ -1,0 +1,12 @@
+{
+  "version": "0.33.5.52-test",
+  "base_upstream_version": "0.33.4",
+  "build_channel": "test",
+  "apk_filename": "DroneFlames_v0.33.4_android.apk",
+  "apk_sha256": "68e2fd929fdb0e165926b83f93f5474dbad4a83a74373da46f93469bbac98845",
+  "apk_size_bytes": 131046250,
+  "godot_version": "4.7.2.stable",
+  "package_name": "com.kolesnyk.droneflames",
+  "imported_at": "2026-11-02T07:48:40",
+  "extracted_files_count": 1081
+}
